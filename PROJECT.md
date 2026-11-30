@@ -5,8 +5,9 @@ where things stand. The source plan is *Order Processing Platform: Final Plan* (
 file records where the build deliberately differs from it.
 
 **Current state:** infrastructure, 5 service skeletons and the User Service (register, login, JWT,
-`/api/users/me`, admin seed, Swagger) are done (Day 1). Next is Day 2, Product Service. The auth
-hardening in section 8 moved to week 2. Target finish: **Tue 15 Dec 2026**, working Mon–Thu,
+`/api/users/me`, admin seed, Swagger) are done (Day 1). Day 2, Product Service, is in progress
+(steps 1–3 of 7 done). The auth hardening in section 8 moved to week 2. Target finish:
+**Thu 17 Dec 2026** (buffer to Sun 20 Dec), working Mon–Thu,
 3–4 hrs a day (section 7). Sections 3 to 5 describe the target design.
 
 ## 1. Goal
@@ -54,6 +55,8 @@ needs (User has no Kafka; Notification has no database or HTTP API).
   `@PreAuthorize` (Kong only checks that the token is valid).
 - Registration always creates `CUSTOMER`. The first admin is seeded from `ADMIN_EMAIL` and
   `ADMIN_PASSWORD`.
+- Product: browsing (`GET /api/products/**`) is public; creating, updating and deleting products
+  is `ADMIN` only.
 
 **Errors.** One `@RestControllerAdvice` per service, every error (security ones included) in the
 inventory API format:
@@ -92,9 +95,17 @@ logs. Actuator health runs on every service.
 - **Out of stock:** `stock-failed` → Order marks `CANCELLED` → Notification.
 - **Payment fails:** `payment-failed` → Order marks `CANCELLED` → `order-cancelled` → Product
   releases the stock and Notification tells the customer.
-- **Stuck order:** a scheduled job cancels orders still `CREATED` after 5 minutes.
+- **Stuck order:** a scheduled job cancels orders still `CREATED` after 5 minutes (moved to week 2).
 - **Known limit:** saving an order and publishing its event are two separate steps. The outbox
   pattern is the first week-2 upgrade.
+
+**Product stock rules.**
+- Overselling is stopped with optimistic locking (`@Version`): a clashing update fails and is retried.
+- Each reserved line is a `stock_reservations` row that keeps the price at reservation time
+  (`unit_price`), so a later price change doesn't change the order.
+- Releasing gives back only rows still `RESERVED`, then marks them `RELEASED`; repeating it does nothing.
+- Products are soft-deleted (`deleted_at`): hidden from the catalogue and not reservable, but stock
+  can still be released to them and their SKU is never reused.
 
 ## 6. Local environment
 
@@ -109,25 +120,26 @@ logs. Actuator health runs on every service.
 ## 7. Progress
 
 Day 1 took about 4 working days (25–28 Oct, PR merged 11 Nov), so the PDF's 26 Oct – 4 Nov dates
-are replaced by the schedule below: Mon–Thu only, 3–4 focused hours a day, finishing 15 Dec.
+are replaced by the schedule below: Mon–Thu only, 3–4 focused hours a day. No work happened
+24–26 Nov, so the end moved from 15 Dec to Thu 17 Dec, with Fri 18 – Sun 20 Dec as buffer.
 
 | Day | Scope | Dates | Done when | Status |
 |---|---|---|---|---|
 | 1 | Setup: infra, 5 skeletons, JaCoCo/Sonar, User Service with JWT | 25 Oct – 11 Nov | Login returns a JWT | ✅ PR #1 merged; Sonar: 5 projects, `order-platform` gate, User Service 91.6% |
-| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23–24 Nov | Concurrent stock test passes | ⬜ |
-| 3 | Order: place/view/cancel, `order-created`; Product reserves | 25–26 Nov | `stock-reserved` visible in Kafka UI | ⬜ |
-| 4 | Payment (mock behind a `PaymentGateway` interface) + success path | 30 Nov – 1 Dec | Order reaches `CONFIRMED` | ⬜ |
-| 5 | Failure paths, stock release, stuck-order timeout | 2–3 Dec | Failed payment restores stock | ⬜ |
-| 6 | Idempotency, retries, DLTs; Notification (log only) | 7 Dec | Duplicate skipped, poison message in DLT | ⬜ |
-| 7 | Kong: JWT, rate limit, CORS, correlation ID | 8 Dec | No token → 401, spam → 429 | ⬜ |
-| 8 | 3 Testcontainers saga tests, Postman, Sonar on all 5 | 9–10 Dec | `mvn verify` green everywhere | ⬜ |
-| 9 | Deployment: Dockerfiles, prod compose, VM, GitHub Actions | 14 Dec | Order flow works on the public URL | ⬜ |
-| 10 | README with diagrams | 15 Dec | Fresh clone runs from README | ⬜ |
+| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23 Nov, 30 Nov | Concurrent stock test passes | 🟡 Steps 1–3 of 7: tables, entities, repositories, security and errors |
+| 3 | Order: place/view/cancel, `order-created`; Product reserves | 1–2 Dec | `stock-reserved` visible in Kafka UI | ⬜ |
+| 4 | Payment (mock behind a `PaymentGateway` interface) + success path | 3 Dec, 7 Dec | Order reaches `CONFIRMED` | ⬜ |
+| 5 | Failure paths, stock release | 8 Dec | Failed payment restores stock | ⬜ |
+| 6 | Idempotency, retries, DLTs; Notification (log only) | 9 Dec | Duplicate skipped, poison message in DLT | ⬜ |
+| 7 | Kong: JWT, rate limit, CORS, correlation ID | 10 Dec | No token → 401, spam → 429 | ⬜ |
+| 8 | 3 Testcontainers saga tests, Postman, Sonar on all 5 | 14–15 Dec | `mvn verify` green everywhere | ⬜ |
+| 9 | Deployment: Dockerfiles, prod compose, VM, GitHub Actions | 16 Dec | Order flow works on the public URL | ⬜ |
+| 10 | README with diagrams | 17 Dec | Fresh clone runs from README | ⬜ |
 
-**Checkpoints:** Thu 26 Nov Order publishes events; Thu 3 Dec both failure paths work. If one is
+**Checkpoints:** Wed 2 Dec Order publishes events; Tue 8 Dec both failure paths work. If one is
 missed, cut in this order: Postman polish, saga tests down to 2, then one Friday session.
 
-**Cuts to fit the dates:** auth hardening (section 8) moves to week 2; Notification only logs (no
+**Cuts to fit the dates:** auth hardening (section 8) and the stuck-order timeout move to week 2; Notification only logs (no
 Mailtrap); Sonar runs at milestones (after Days 4, 7, 9), not daily; no domain/HTTPS; no demo video.
 
 **How each step is built:** plan → logic → what's missing → what can be improved, agreed before
