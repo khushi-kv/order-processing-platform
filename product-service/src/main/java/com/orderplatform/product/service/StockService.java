@@ -3,6 +3,7 @@ package com.orderplatform.product.service;
 import com.orderplatform.product.dto.ReservationResult;
 import com.orderplatform.product.dto.StockItem;
 import com.orderplatform.product.entity.Product;
+import com.orderplatform.product.entity.ReservationStatus;
 import com.orderplatform.product.entity.StockReservation;
 import com.orderplatform.product.exception.InsufficientStockException;
 import com.orderplatform.product.repository.ProductRepository;
@@ -14,16 +15,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 
 /**
- * Takes and gives back stock for orders. Called by the Kafka listener from Day 3, never over HTTP.
+ * Takes and gives back stock for orders. Called by the Kafka listeners from Day 3, never over HTTP.
  *
- * <p>Reserving is all or nothing: one transaction, so if any line fails, no stock is taken.
- * Two orders racing for the same product are caught by {@code @Version}; the loser is retried
- * in a fresh transaction, up to {@link #MAX_ATTEMPTS} times.
+ * <p>Each call is one transaction: if any line fails, nothing changes. Two orders racing for the
+ * same product are caught by {@code @Version}; the loser is retried in a fresh transaction, up to
+ * {@link #MAX_ATTEMPTS} times. Both calls are safe to repeat, because Kafka can deliver twice.
  */
 @Slf4j
 @Service
@@ -44,17 +47,15 @@ public class StockService {
      */
     public ReservationResult reserve(Long orderId, List<StockItem> items) {
         Map<Long, Integer> quantities = mergeAndSort(items);
-        for (int attempt = 1; ; attempt++) {
-            try {
-                return transactionTemplate.execute(status -> reserveOnce(orderId, quantities));
-            } catch (ObjectOptimisticLockingFailureException clash) {
-                if (attempt == MAX_ATTEMPTS) {
-                    throw clash;
-                }
-                log.info("Stock clash for order {}, retrying (attempt {} of {})", orderId, attempt + 1, MAX_ATTEMPTS);
-                pause();
-            }
-        }
+        return withRetry(orderId, () -> reserveOnce(orderId, quantities));
+    }
+
+    /**
+     * Gives back everything the order still holds, e.g. after its payment failed. Returns how many
+     * lines were released; 0 if the order holds nothing (never reserved, or already released).
+     */
+    public int release(Long orderId) {
+        return withRetry(orderId, () -> releaseOnce(orderId));
     }
 
     private ReservationResult reserveOnce(Long orderId, Map<Long, Integer> quantities) {
@@ -76,6 +77,41 @@ public class StockService {
         // Write now, so a @Version clash shows up here (and is retried) instead of at commit
         productRepository.flush();
         return ReservationResult.from(orderId, reservations);
+    }
+
+    private int releaseOnce(Long orderId) {
+        // Only rows still RESERVED: a second release finds none, so stock is never given back twice
+        List<StockReservation> held = new ArrayList<>(
+                reservationRepository.findByOrderIdAndStatus(orderId, ReservationStatus.RESERVED));
+        if (held.isEmpty()) {
+            log.info("Nothing to release for order {}", orderId);
+            return 0;
+        }
+        held.sort(Comparator.comparing(StockReservation::getProductId));
+        for (StockReservation reservation : held) {
+            // Plain findById on purpose: a product deleted since the order still gets its stock back
+            Product product = productRepository.findById(reservation.getProductId())
+                    .orElseThrow(() -> new IllegalStateException("Product " + reservation.getProductId() + " is missing"));
+            product.release(reservation.getQuantity());
+            reservation.markReleased();
+        }
+        productRepository.flush();
+        return held.size();
+    }
+
+    /** Runs the work in its own transaction; on a @Version clash waits briefly and tries again. */
+    private <T> T withRetry(Long orderId, Supplier<T> work) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return transactionTemplate.execute(status -> work.get());
+            } catch (ObjectOptimisticLockingFailureException clash) {
+                if (attempt == MAX_ATTEMPTS) {
+                    throw clash;
+                }
+                log.info("Stock clash for order {}, retrying (attempt {} of {})", orderId, attempt + 1, MAX_ATTEMPTS);
+                pause();
+            }
+        }
     }
 
     /** Mouse x2 + Mouse x1 becomes Mouse x3; the map is sorted by product id. */

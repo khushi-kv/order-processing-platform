@@ -19,7 +19,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The retry rule on its own: a @Version clash is tried again, up to 3 times in all. */
+/** The retry rule on its own: a @Version clash is tried again, up to 3 times in all, for reserve and release. */
 class StockServiceRetryTest {
 
     private final TransactionTemplate transactions = mock(TransactionTemplate.class);
@@ -37,6 +37,14 @@ class StockServiceRetryTest {
 
         assertThat(stockService.reserve(1L, ITEMS)).isEqualTo(ok);
         verify(transactions, times(3)).execute(any());
+    }
+
+    @Test
+    void releaseIsRetriedTheSameWay() {
+        when(transactions.execute(any())).thenThrow(CLASH).thenReturn(2);
+
+        assertThat(stockService.release(1L)).isEqualTo(2);
+        verify(transactions, times(2)).execute(any());
     }
 
     @Test
