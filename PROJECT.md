@@ -6,9 +6,8 @@ file records where the build deliberately differs from it.
 
 **Current state:** infrastructure, 5 service skeletons and the User Service (register, login, JWT,
 `/api/users/me`, admin seed, Swagger) are done (Day 1). Day 2, Product Service, is in progress
-(steps 1–3 of 7 done). The auth hardening in section 8 moved to week 2. Target finish:
-**Thu 17 Dec 2026** (buffer to Sun 20 Dec), working Mon–Thu,
-3–4 hrs a day (section 7). Sections 3 to 5 describe the target design.
+(steps 1–5 of 7 built). The auth hardening in section 8 moved to after the finish. Target finish:
+**Fri 25 Dec 2026**, working weekdays and weekends, 3–5 hrs a day (section 7). Sections 3 to 5 describe the target design.
 
 ## 1. Goal
 
@@ -121,25 +120,28 @@ logs. Actuator health runs on every service.
 
 Day 1 took about 4 working days (25–28 Oct, PR merged 11 Nov), so the PDF's 26 Oct – 4 Nov dates
 are replaced by the schedule below: Mon–Thu only, 3–4 focused hours a day. No work happened
-24–26 Nov, so the end moved from 15 Dec to Thu 17 Dec, with Fri 18 – Sun 20 Dec as buffer.
+24–26 Nov, so the end moved from 15 Dec to Thu 17 Dec. Only a few sessions happened 2–9 Dec, so on
+10 Dec the end moved again to **Fri 25 Dec**, now using weekends too.
 
 | Day | Scope | Dates | Done when | Status |
 |---|---|---|---|---|
 | 1 | Setup: infra, 5 skeletons, JaCoCo/Sonar, User Service with JWT | 25 Oct – 11 Nov | Login returns a JWT | ✅ PR #1 merged; Sonar: 5 projects, `order-platform` gate, User Service 91.6% |
-| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23 Nov, 30 Nov | Concurrent stock test passes | 🟡 Steps 1–3 of 7: tables, entities, repositories, security and errors |
-| 3 | Order: place/view/cancel, `order-created`; Product reserves | 1–2 Dec | `stock-reserved` visible in Kafka UI | ⬜ |
-| 4 | Payment (mock behind a `PaymentGateway` interface) + success path | 3 Dec, 7 Dec | Order reaches `CONFIRMED` | ⬜ |
-| 5 | Failure paths, stock release | 8 Dec | Failed payment restores stock | ⬜ |
-| 6 | Idempotency, retries, DLTs; Notification (log only) | 9 Dec | Duplicate skipped, poison message in DLT | ⬜ |
-| 7 | Kong: JWT, rate limit, CORS, correlation ID | 10 Dec | No token → 401, spam → 429 | ⬜ |
-| 8 | 3 Testcontainers saga tests, Postman, Sonar on all 5 | 14–15 Dec | `mvn verify` green everywhere | ⬜ |
-| 9 | Deployment: Dockerfiles, prod compose, VM, GitHub Actions | 16 Dec | Order flow works on the public URL | ⬜ |
-| 10 | README with diagrams | 17 Dec | Fresh clone runs from README | ⬜ |
+| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23 Nov – 12 Dec | Concurrent stock test passes | 🟡 Steps 1–5 of 7: tables, entities, repositories, security and errors, catalogue API, reserve |
+| 3 | Order: place/view/cancel, `order-created`; Product reserves | 12–13 Dec | `stock-reserved` visible in Kafka UI | ⬜ |
+| 4 | Payment (mock behind a `PaymentGateway` interface) + success path | 14–15 Dec | Order reaches `CONFIRMED` | ⬜ |
+| 5 | Failure paths, stock release | 16 Dec | Failed payment restores stock | ⬜ |
+| 6 | Idempotency, retries, DLTs; Notification (log only) | 17 Dec | Duplicate skipped, poison message in DLT | ⬜ |
+| 7 | Kong: JWT, rate limit, CORS, correlation ID | 19 Dec | No token → 401, spam → 429 | ⬜ |
+| 8 | 2 Testcontainers saga tests, Sonar on all 5 | 20–21 Dec | `mvn verify` green everywhere | ⬜ |
+| 9 | Deployment: Dockerfiles, prod compose, VM, GitHub Actions | 22–23 Dec | Order flow works on the public URL | ⬜ |
+| 10 | README with diagrams | 24 Dec | Fresh clone runs from README | ⬜ |
 
-**Checkpoints:** Wed 2 Dec Order publishes events; Tue 8 Dec both failure paths work. If one is
-missed, cut in this order: Postman polish, saga tests down to 2, then one Friday session.
+**Checkpoints:** Sun 13 Dec Order publishes events; Wed 16 Dec both failure paths work; Mon 21 Dec
+`mvn verify` green. Fri 25 Dec is the buffer day. If a checkpoint is missed, cut in this order:
+GitHub Actions, then deploy with Docker Compose on the VM only.
 
-**Cuts to fit the dates:** auth hardening (section 8) and the stuck-order timeout move to week 2; Notification only logs (no
+**Cuts to fit the dates:** auth hardening (section 8) and the stuck-order timeout move to after the
+finish; no Postman polish; 2 saga tests instead of 3; Notification only logs (no
 Mailtrap); Sonar runs at milestones (after Days 4, 7, 9), not daily; no domain/HTTPS; no demo video.
 
 **How each step is built:** plan → logic → what's missing → what can be improved, agreed before
