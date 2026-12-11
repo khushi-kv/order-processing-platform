@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 
 /**
@@ -33,8 +34,10 @@ import java.util.function.Supplier;
 @RequiredArgsConstructor
 public class StockService {
 
-    static final int MAX_ATTEMPTS = 3;
-    private static final long RETRY_WAIT_MS = 50;
+    // 10 orders racing for one product needed more than 3 tries (found by StockServiceConcurrencyTest)
+    static final int MAX_ATTEMPTS = 10;
+    private static final int MIN_WAIT_MS = 20;
+    private static final int MAX_WAIT_MS = 100;
 
     private final ProductRepository productRepository;
     private final StockReservationRepository reservationRepository;
@@ -99,7 +102,7 @@ public class StockService {
         return held.size();
     }
 
-    /** Runs the work in its own transaction; on a @Version clash waits briefly and tries again. */
+    /** Runs the work in its own transaction; on a @Version clash waits a random moment and tries again. */
     private <T> T withRetry(Long orderId, Supplier<T> work) {
         for (int attempt = 1; ; attempt++) {
             try {
@@ -129,9 +132,13 @@ public class StockService {
         return quantities;
     }
 
+    /**
+     * Waits a random 20–100 ms. Random, not fixed: with a fixed wait every loser retries at the
+     * same moment and they all clash again.
+     */
     private static void pause() {
         try {
-            Thread.sleep(RETRY_WAIT_MS);
+            Thread.sleep(ThreadLocalRandom.current().nextInt(MIN_WAIT_MS, MAX_WAIT_MS + 1));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while retrying a stock reservation", e);
