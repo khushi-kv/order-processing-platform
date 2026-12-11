@@ -5,8 +5,8 @@ where things stand. The source plan is *Order Processing Platform: Final Plan* (
 file records where the build deliberately differs from it.
 
 **Current state:** infrastructure, 5 service skeletons and the User Service (register, login, JWT,
-`/api/users/me`, admin seed, Swagger) are done (Day 1). Day 2, Product Service, is in progress
-(steps 1–5 of 7 built). The auth hardening in section 8 moved to after the finish. Target finish:
+`/api/users/me`, admin seed, Swagger) are done (Day 1). Day 2, Product Service, is done
+(catalogue, stock reserve/release, concurrency test). Next is Day 3, Order Service. The auth hardening in section 8 moved to after the finish. Target finish:
 **Fri 25 Dec 2026**, working weekdays and weekends, 3–5 hrs a day (section 7). Sections 3 to 5 describe the target design.
 
 ## 1. Goal
@@ -126,7 +126,7 @@ are replaced by the schedule below: Mon–Thu only, 3–4 focused hours a day. N
 | Day | Scope | Dates | Done when | Status |
 |---|---|---|---|---|
 | 1 | Setup: infra, 5 skeletons, JaCoCo/Sonar, User Service with JWT | 25 Oct – 11 Nov | Login returns a JWT | ✅ PR #1 merged; Sonar: 5 projects, `order-platform` gate, User Service 91.6% |
-| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23 Nov – 12 Dec | Concurrent stock test passes | 🟡 Steps 1–5 of 7: tables, entities, repositories, security and errors, catalogue API, reserve |
+| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23 Nov – 11 Dec | Concurrent stock test passes | ✅ Catalogue API, reserve/release with `@Version` + 10 retries with random backoff; 10 racing orders for 5 units sell exactly 5; 49 tests |
 | 3 | Order: place/view/cancel, `order-created`; Product reserves | 12–13 Dec | `stock-reserved` visible in Kafka UI | ⬜ |
 | 4 | Payment (mock behind a `PaymentGateway` interface) + success path | 14–15 Dec | Order reaches `CONFIRMED` | ⬜ |
 | 5 | Failure paths, stock release | 16 Dec | Failed payment restores stock | ⬜ |
