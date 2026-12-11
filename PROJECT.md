@@ -5,8 +5,9 @@ where things stand. The source plan is *Order Processing Platform: Final Plan* (
 file records where the build deliberately differs from it.
 
 **Current state:** infrastructure, 5 service skeletons and the User Service (register, login, JWT,
-`/api/users/me`, admin seed, Swagger) are done. Next is the auth hardening in section 8, then
-Day 2. Sections 3 to 5 describe the target design; features are built day by day (section 7).
+`/api/users/me`, admin seed, Swagger) are done (Day 1). Day 2, Product Service, is done
+(catalogue, stock reserve/release, concurrency test). Next is Day 3, Order Service. The auth hardening in section 8 moved to after the finish. Target finish:
+**Fri 25 Dec 2026**, working weekdays and weekends, 3–5 hrs a day (section 7). Sections 3 to 5 describe the target design.
 
 ## 1. Goal
 
@@ -53,6 +54,8 @@ needs (User has no Kafka; Notification has no database or HTTP API).
   `@PreAuthorize` (Kong only checks that the token is valid).
 - Registration always creates `CUSTOMER`. The first admin is seeded from `ADMIN_EMAIL` and
   `ADMIN_PASSWORD`.
+- Product: browsing (`GET /api/products/**`) is public; creating, updating and deleting products
+  is `ADMIN` only.
 
 **Errors.** One `@RestControllerAdvice` per service, every error (security ones included) in the
 inventory API format:
@@ -91,9 +94,17 @@ logs. Actuator health runs on every service.
 - **Out of stock:** `stock-failed` → Order marks `CANCELLED` → Notification.
 - **Payment fails:** `payment-failed` → Order marks `CANCELLED` → `order-cancelled` → Product
   releases the stock and Notification tells the customer.
-- **Stuck order:** a scheduled job cancels orders still `CREATED` after 5 minutes.
+- **Stuck order:** a scheduled job cancels orders still `CREATED` after 5 minutes (moved to week 2).
 - **Known limit:** saving an order and publishing its event are two separate steps. The outbox
   pattern is the first week-2 upgrade.
+
+**Product stock rules.**
+- Overselling is stopped with optimistic locking (`@Version`): a clashing update fails and is retried.
+- Each reserved line is a `stock_reservations` row that keeps the price at reservation time
+  (`unit_price`), so a later price change doesn't change the order.
+- Releasing gives back only rows still `RESERVED`, then marks them `RELEASED`; repeating it does nothing.
+- Products are soft-deleted (`deleted_at`): hidden from the catalogue and not reservable, but stock
+  can still be released to them and their SKU is never reused.
 
 ## 6. Local environment
 
@@ -107,21 +118,36 @@ logs. Actuator health runs on every service.
 
 ## 7. Progress
 
-| Day | Scope | Status |
-|---|---|---|
-| 1 | Setup: infra, 5 skeletons, JaCoCo/Sonar, User Service with JWT | 🟡 all done except the PR to `main`; Sonar: 5 projects scanned, `order-platform` gate is the default, User Service 91.6% coverage |
-| 1b | Auth hardening, section 8 (added, not in the PDF) | ⬜ |
-| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | ⬜ |
-| 3 | Order: place/view/cancel, `order-created`; Product reserves | ⬜ |
-| 4 | Payment + success path | ⬜ |
-| 5 | Failure paths, stock release, stuck-order timeout | ⬜ |
-| 6 | Idempotency, retries, DLTs; Notification | ⬜ |
-| 7 | Kong: JWT, rate limit, CORS, correlation ID | ⬜ |
-| 8 | Testcontainers saga tests, Swagger (User Service done), Postman | ⬜ |
-| 9 | Deployment: Dockerfiles, prod compose, VM, GitHub Actions | ⬜ |
-| 10 | README, demo video, interview prep | ⬜ |
+Day 1 took about 4 working days (25–28 Oct, PR merged 11 Nov), so the PDF's 26 Oct – 4 Nov dates
+are replaced by the schedule below: Mon–Thu only, 3–4 focused hours a day. No work happened
+24–26 Nov, so the end moved from 15 Dec to Thu 17 Dec. Only a few sessions happened 2–9 Dec, so on
+10 Dec the end moved again to **Fri 25 Dec**, now using weekends too.
 
-## 8. Auth hardening (added, not in the PDF)
+| Day | Scope | Dates | Done when | Status |
+|---|---|---|---|---|
+| 1 | Setup: infra, 5 skeletons, JaCoCo/Sonar, User Service with JWT | 25 Oct – 11 Nov | Login returns a JWT | ✅ PR #1 merged; Sonar: 5 projects, `order-platform` gate, User Service 91.6% |
+| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23 Nov – 11 Dec | Concurrent stock test passes | ✅ Catalogue API, reserve/release with `@Version` + 10 retries with random backoff; 10 racing orders for 5 units sell exactly 5; 49 tests |
+| 3 | Order: place/view/cancel, `order-created`; Product reserves | 12–13 Dec | `stock-reserved` visible in Kafka UI | ⬜ |
+| 4 | Payment (mock behind a `PaymentGateway` interface) + success path | 14–15 Dec | Order reaches `CONFIRMED` | ⬜ |
+| 5 | Failure paths, stock release | 16 Dec | Failed payment restores stock | ⬜ |
+| 6 | Idempotency, retries, DLTs; Notification (log only) | 17 Dec | Duplicate skipped, poison message in DLT | ⬜ |
+| 7 | Kong: JWT, rate limit, CORS, correlation ID | 19 Dec | No token → 401, spam → 429 | ⬜ |
+| 8 | 2 Testcontainers saga tests, Sonar on all 5 | 20–21 Dec | `mvn verify` green everywhere | ⬜ |
+| 9 | Deployment: Dockerfiles, prod compose, VM, GitHub Actions | 22–23 Dec | Order flow works on the public URL | ⬜ |
+| 10 | README with diagrams | 24 Dec | Fresh clone runs from README | ⬜ |
+
+**Checkpoints:** Sun 13 Dec Order publishes events; Wed 16 Dec both failure paths work; Mon 21 Dec
+`mvn verify` green. Fri 25 Dec is the buffer day. If a checkpoint is missed, cut in this order:
+GitHub Actions, then deploy with Docker Compose on the VM only.
+
+**Cuts to fit the dates:** auth hardening (section 8) and the stuck-order timeout move to after the
+finish; no Postman polish; 2 saga tests instead of 3; Notification only logs (no
+Mailtrap); Sonar runs at milestones (after Days 4, 7, 9), not daily; no domain/HTTPS; no demo video.
+
+**How each step is built:** plan → logic → what's missing → what can be improved, agreed before
+any code; then one small step is coded, checked and committed on its own.
+
+## 8. Auth hardening (added, not in the PDF; moved to week 2)
 
 Already done: BCrypt (8–72 characters), Spring Resource Server with the algorithm pinned and the
 issuer checked, a startup check on the secret, stateless sessions, no role in registration, the same
@@ -141,5 +167,6 @@ breach-password check, audit log, key rotation, OAuth login.
 
 ## 9. Out of scope (week 2)
 
-Outbox pattern, refunds, shipping states, Redis cache, Prometheus + Grafana, Zipkin, real payment
-gateway.
+Outbox pattern, refunds, shipping states, Redis cache, Prometheus + Grafana, Zipkin, auth hardening
+(section 8), Mailtrap email, demo video, real payment gateway (Stripe test mode as a second
+`PaymentGateway` implementation, using `pm_card_visa` / `pm_card_chargeDeclined`).
