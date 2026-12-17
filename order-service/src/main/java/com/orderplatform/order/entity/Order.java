@@ -1,5 +1,6 @@
 package com.orderplatform.order.entity;
 
+import com.orderplatform.order.exception.InvalidOrderStateException;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -121,7 +122,7 @@ public class Order {
 
     private void moveTo(OrderStatus next) {
         if (!status.canMoveTo(next)) {
-            throw new IllegalStateException("Order " + id + " cannot move from " + status + " to " + next);
+            throw new InvalidOrderStateException("Order " + id + " cannot move from " + status + " to " + next);
         }
         status = next;
     }

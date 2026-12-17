@@ -5,6 +5,7 @@ import com.orderplatform.order.dto.OrderItemResponse;
 import com.orderplatform.order.dto.PlaceOrderRequest;
 import com.orderplatform.order.entity.Order;
 import com.orderplatform.order.entity.OrderStatus;
+import com.orderplatform.order.exception.InvalidOrderStateException;
 import com.orderplatform.order.exception.ResourceNotFoundException;
 import com.orderplatform.order.repository.OrderRepository;
 import org.junit.jupiter.api.Test;
@@ -113,7 +114,7 @@ class OrderServiceTest {
         when(orderRepository.findByIdAndUserId(12L, USER)).thenReturn(Optional.of(order));
 
         assertThatThrownBy(() -> orderService.cancel(USER, 12L))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(InvalidOrderStateException.class);
         assertThat(order.getCancelReason()).isEqualTo("Out of stock");
         verify(orderRepository, never()).saveAndFlush(any());
     }

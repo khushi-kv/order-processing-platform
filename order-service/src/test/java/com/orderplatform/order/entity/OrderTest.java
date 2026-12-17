@@ -1,5 +1,6 @@
 package com.orderplatform.order.entity;
 
+import com.orderplatform.order.exception.InvalidOrderStateException;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,7 +66,7 @@ class OrderTest {
         Order order = new Order(7L);
         order.cancel("Out of stock");
 
-        assertThatThrownBy(() -> order.cancel("Again")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> order.cancel("Again")).isInstanceOf(InvalidOrderStateException.class);
         assertThatThrownBy(() -> order.addItem(1L, 1)).isInstanceOf(IllegalStateException.class);
         assertThat(order.getCancelReason()).isEqualTo("Out of stock");
     }
