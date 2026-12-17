@@ -14,4 +14,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     /** Empty both when the order doesn't exist and when it belongs to someone else. */
     Optional<Order> findByIdAndUserId(Long id, Long userId);
+
+    /** The order this customer already placed with this key, if any. */
+    Optional<Order> findByUserIdAndIdempotencyKey(Long userId, String idempotencyKey);
 }

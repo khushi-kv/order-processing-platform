@@ -24,6 +24,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * A customer's order. Status only changes through methods that check {@link OrderStatus#canMoveTo},
@@ -39,12 +41,18 @@ public class Order {
     /** Most units of one product in one order (after merging duplicates). */
     public static final int MAX_QUANTITY_PER_PRODUCT = 100;
 
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 100;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     @Column(name = "user_id", nullable = false, updatable = false)
     private Long userId;
+
+    /** Sent by the client with each "Place order" click; unique per customer, so a repeat can't create a second order. */
+    @Column(name = "idempotency_key", nullable = false, updatable = false, length = MAX_IDEMPOTENCY_KEY_LENGTH)
+    private String idempotencyKey;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -77,8 +85,13 @@ public class Order {
     @Getter(AccessLevel.NONE)
     private List<OrderItem> items = new ArrayList<>();
 
-    public Order(Long userId) {
+    public Order(Long userId, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw new IllegalArgumentException(
+                    "Idempotency-Key must be 1 to " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters");
+        }
         this.userId = userId;
+        this.idempotencyKey = idempotencyKey;
         this.status = OrderStatus.CREATED;
     }
 
@@ -109,6 +122,15 @@ public class Order {
         } else {
             existing.addQuantity(quantity);
         }
+    }
+
+    /** True when both orders ask for the same products and quantities, in any sequence. */
+    public boolean hasSameItemsAs(Order other) {
+        return quantities().equals(other.quantities());
+    }
+
+    private Map<Long, Integer> quantities() {
+        return items.stream().collect(Collectors.toMap(OrderItem::getProductId, OrderItem::getQuantity));
     }
 
     /** Cancels the order, keeping why. Refused once the order is CONFIRMED or already CANCELLED. */

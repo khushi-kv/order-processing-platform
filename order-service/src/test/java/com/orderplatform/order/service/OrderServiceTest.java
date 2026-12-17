@@ -12,10 +12,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +27,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,18 +37,22 @@ import static org.mockito.Mockito.when;
 class OrderServiceTest {
 
     private static final Long USER = 7L;
+    private static final String KEY = "key-1";
 
     @Mock
     private OrderRepository orderRepository;
+
+    @Spy
+    private TransactionTemplate transactionTemplate = new TransactionTemplate(mock(PlatformTransactionManager.class));
 
     @InjectMocks
     private OrderService orderService;
 
     @Test
     void placeSavesACreatedOrderForTheUserWithDuplicatesMergedAndNoPrices() {
-        when(orderRepository.save(any(Order.class))).thenAnswer(call -> call.getArgument(0));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(call -> call.getArgument(0));
 
-        var placed = orderService.place(USER, request(
+        var placed = orderService.place(USER, KEY, request(
                 new OrderItemRequest(1L, 2), new OrderItemRequest(2L, 1), new OrderItemRequest(1L, 1)));
 
         assertThat(placed.userId()).isEqualTo(USER);
@@ -57,9 +66,18 @@ class OrderServiceTest {
     void placeSavesNothingWhenMergedLinesExceedTheLimit() {
         var tooMany = request(new OrderItemRequest(1L, 60), new OrderItemRequest(1L, 41));
 
-        assertThatThrownBy(() -> orderService.place(USER, tooMany))
+        assertThatThrownBy(() -> orderService.place(USER, KEY, tooMany))
                 .isInstanceOf(IllegalArgumentException.class);
-        verify(orderRepository, never()).save(any());
+        verify(orderRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void aSaveErrorThatIsNotARepeatedKeyIsNotHidden() {
+        var broken = new DataIntegrityViolationException("some other rule");
+        when(orderRepository.saveAndFlush(any(Order.class))).thenThrow(broken);
+
+        var request = request(new OrderItemRequest(1L, 1));
+        assertThatThrownBy(() -> orderService.place(USER, KEY, request)).isSameAs(broken);
     }
 
     @Test
@@ -124,7 +142,7 @@ class OrderServiceTest {
     }
 
     private static Order order() {
-        Order order = new Order(USER);
+        Order order = new Order(USER, KEY);
         order.addItem(1L, 2);
         return order;
     }

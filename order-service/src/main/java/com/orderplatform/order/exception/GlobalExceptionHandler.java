@@ -11,6 +11,8 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
@@ -35,6 +37,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     // The order is already CONFIRMED or CANCELLED, so it can't be changed any more
     @ExceptionHandler(InvalidOrderStateException.class)
     public ResponseEntity<ErrorResponse> handleInvalidState(InvalidOrderStateException ex) {
+        return respond(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    // The same key was sent again, but for a different order
+    @ExceptionHandler(IdempotencyConflictException.class)
+    public ResponseEntity<ErrorResponse> handleIdempotencyConflict(IdempotencyConflictException ex) {
         return respond(HttpStatus.CONFLICT, ex.getMessage());
     }
 
@@ -82,6 +90,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .map(GlobalExceptionHandler::describe)
                 .toList();
         return ResponseEntity.status(status).body(ErrorResponse.of(status, "Validation failed", details));
+    }
+
+    /** Says which header is missing, e.g. Idempotency-Key. */
+    @Override
+    protected ResponseEntity<Object> handleServletRequestBindingException(ServletRequestBindingException ex,
+                                                                          HttpHeaders headers,
+                                                                          HttpStatusCode status,
+                                                                          WebRequest request) {
+        if (ex instanceof MissingRequestHeaderException missing) {
+            return ResponseEntity.status(status)
+                    .body(ErrorResponse.of(status, missing.getHeaderName() + " header is required"));
+        }
+        return super.handleServletRequestBindingException(ex, headers, status, request);
     }
 
     /** Every other Spring MVC error (bad JSON, unknown URL, wrong method, wrong content type). */

@@ -10,7 +10,7 @@ class OrderTest {
 
     @Test
     void aNewOrderIsCreatedWithNoPriceYet() {
-        Order order = new Order(7L);
+        Order order = new Order(7L, "key-1");
 
         assertThat(order.getUserId()).isEqualTo(7L);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CREATED);
@@ -20,7 +20,7 @@ class OrderTest {
 
     @Test
     void theSameProductTwiceIsMergedIntoOneLine() {
-        Order order = new Order(7L);
+        Order order = new Order(7L, "key-1");
 
         order.addItem(1L, 2);
         order.addItem(2L, 1);
@@ -35,7 +35,7 @@ class OrderTest {
 
     @Test
     void mergedQuantityCannotExceedTheLimit() {
-        Order order = new Order(7L);
+        Order order = new Order(7L, "key-1");
         order.addItem(1L, 60);
 
         assertThatThrownBy(() -> order.addItem(1L, 41))
@@ -46,14 +46,14 @@ class OrderTest {
 
     @Test
     void quantityMustBePositive() {
-        Order order = new Order(7L);
+        Order order = new Order(7L, "key-1");
 
         assertThatThrownBy(() -> order.addItem(1L, 0)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void cancellingKeepsTheReason() {
-        Order order = new Order(7L);
+        Order order = new Order(7L, "key-1");
 
         order.cancel("Cancelled by customer");
 
@@ -63,7 +63,7 @@ class OrderTest {
 
     @Test
     void aCancelledOrderCannotBeCancelledAgainOrChanged() {
-        Order order = new Order(7L);
+        Order order = new Order(7L, "key-1");
         order.cancel("Out of stock");
 
         assertThatThrownBy(() -> order.cancel("Again")).isInstanceOf(InvalidOrderStateException.class);
@@ -73,7 +73,7 @@ class OrderTest {
 
     @Test
     void aCancelReasonIsRequired() {
-        Order order = new Order(7L);
+        Order order = new Order(7L, "key-1");
 
         assertThatThrownBy(() -> order.cancel(" ")).isInstanceOf(IllegalArgumentException.class);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CREATED);
@@ -81,9 +81,32 @@ class OrderTest {
 
     @Test
     void theItemListCannotBeChangedFromOutside() {
-        Order order = new Order(7L);
+        Order order = new Order(7L, "key-1");
         order.addItem(1L, 1);
 
         assertThatThrownBy(() -> order.getItems().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void sameItemsMeansSameProductsAndQuantitiesInAnySequence() {
+        Order first = new Order(7L, "key-1");
+        first.addItem(1L, 2);
+        first.addItem(2L, 1);
+        Order again = new Order(7L, "key-1");
+        again.addItem(2L, 1);
+        again.addItem(1L, 2);
+        Order different = new Order(7L, "key-1");
+        different.addItem(1L, 2);
+
+        assertThat(first.hasSameItemsAs(again)).isTrue();
+        assertThat(first.hasSameItemsAs(different)).isFalse();
+    }
+
+    @Test
+    void theIdempotencyKeyMustBe1To100Characters() {
+        String tooLong = "k".repeat(101);
+
+        assertThatThrownBy(() -> new Order(7L, " ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Order(7L, tooLong)).isInstanceOf(IllegalArgumentException.class);
     }
 }

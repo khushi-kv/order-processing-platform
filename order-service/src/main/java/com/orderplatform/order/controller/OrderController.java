@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -30,10 +31,12 @@ public class OrderController {
 
     private final OrderService orderService;
 
+    /** The client makes a new Idempotency-Key per "Place order" click, so a repeat returns the same order. */
     @PostMapping
     public ResponseEntity<OrderResponse> place(@Parameter(hidden = true) @AuthenticationPrincipal Jwt token,
+                                               @RequestHeader("Idempotency-Key") String idempotencyKey,
                                                @Valid @RequestBody PlaceOrderRequest request) {
-        OrderResponse placed = orderService.place(userId(token), request);
+        OrderResponse placed = orderService.place(userId(token), idempotencyKey, request);
         return ResponseEntity.created(URI.create("/api/orders/" + placed.id())).body(placed);
     }
 

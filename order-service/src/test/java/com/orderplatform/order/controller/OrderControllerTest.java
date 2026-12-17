@@ -8,6 +8,7 @@ import com.orderplatform.order.dto.OrderResponse;
 import com.orderplatform.order.dto.PageResponse;
 import com.orderplatform.order.dto.PlaceOrderRequest;
 import com.orderplatform.order.entity.OrderStatus;
+import com.orderplatform.order.exception.IdempotencyConflictException;
 import com.orderplatform.order.exception.InvalidOrderStateException;
 import com.orderplatform.order.exception.ResourceNotFoundException;
 import com.orderplatform.order.service.OrderService;
@@ -56,6 +57,7 @@ class OrderControllerTest {
     private static final String ISSUER = "order-platform";
 
     private static final Long USER = 7L;
+    private static final String KEY = "key-1";
     private static final String VALID = """
             {"items":[{"productId":1,"quantity":2}]}""";
 
@@ -67,10 +69,10 @@ class OrderControllerTest {
 
     @Test
     void placingAnOrderReturns201WithItsLocation() throws Exception {
-        when(orderService.place(USER, new PlaceOrderRequest(List.of(new OrderItemRequest(1L, 2)))))
+        when(orderService.place(USER, KEY, new PlaceOrderRequest(List.of(new OrderItemRequest(1L, 2)))))
                 .thenReturn(order(OrderStatus.CREATED, null));
 
-        mockMvc.perform(post("/api/orders").header("Authorization", validToken())
+        mockMvc.perform(post("/api/orders").header("Authorization", validToken()).header("Idempotency-Key", KEY)
                         .contentType(MediaType.APPLICATION_JSON).content(VALID))
                 .andExpect(status().isCreated())
                 .andExpect(header().string("Location", "/api/orders/12"))
@@ -79,10 +81,10 @@ class OrderControllerTest {
 
     @Test
     void theUserComesFromTheTokenNotTheBody() throws Exception {
-        when(orderService.place(eq(USER), any())).thenReturn(order(OrderStatus.CREATED, null));
+        when(orderService.place(eq(USER), eq(KEY), any())).thenReturn(order(OrderStatus.CREATED, null));
 
         // Only user 7 (the token) is stubbed, so using 99 from the body would fail
-        mockMvc.perform(post("/api/orders").header("Authorization", validToken())
+        mockMvc.perform(post("/api/orders").header("Authorization", validToken()).header("Idempotency-Key", KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"userId":99,"status":"CONFIRMED","items":[{"productId":1,"quantity":2}]}"""))
@@ -153,7 +155,7 @@ class OrderControllerTest {
 
     @Test
     void quantityZeroIs400AndSaysWhichField() throws Exception {
-        mockMvc.perform(post("/api/orders").header("Authorization", validToken())
+        mockMvc.perform(post("/api/orders").header("Authorization", validToken()).header("Idempotency-Key", KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"items":[{"productId":1,"quantity":0}]}"""))
@@ -165,12 +167,31 @@ class OrderControllerTest {
 
     @Test
     void tooManyOfOneProductAfterMergingIs400() throws Exception {
-        when(orderService.place(eq(USER), any())).thenThrow(new IllegalArgumentException("Quantity too high"));
+        when(orderService.place(eq(USER), eq(KEY), any())).thenThrow(new IllegalArgumentException("Quantity too high"));
 
-        mockMvc.perform(post("/api/orders").header("Authorization", validToken())
+        mockMvc.perform(post("/api/orders").header("Authorization", validToken()).header("Idempotency-Key", KEY)
                         .contentType(MediaType.APPLICATION_JSON).content(VALID))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Quantity too high"));
+    }
+
+    @Test
+    void placingWithoutAnIdempotencyKeyIs400AndSaysSo() throws Exception {
+        mockMvc.perform(post("/api/orders").header("Authorization", validToken())
+                        .contentType(MediaType.APPLICATION_JSON).content(VALID))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Idempotency-Key header is required"));
+        verifyNoInteractions(orderService);
+    }
+
+    @Test
+    void reusingAKeyForDifferentItemsIs409() throws Exception {
+        when(orderService.place(eq(USER), eq(KEY), any())).thenThrow(new IdempotencyConflictException("Key already used"));
+
+        mockMvc.perform(post("/api/orders").header("Authorization", validToken()).header("Idempotency-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON).content(VALID))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Key already used"));
     }
 
     @Test
