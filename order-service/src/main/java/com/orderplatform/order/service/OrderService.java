@@ -1,0 +1,102 @@
+package com.orderplatform.order.service;
+
+import com.orderplatform.order.dto.OrderItemRequest;
+import com.orderplatform.order.dto.OrderResponse;
+import com.orderplatform.order.dto.PageResponse;
+import com.orderplatform.order.dto.PlaceOrderRequest;
+import com.orderplatform.order.entity.Order;
+import com.orderplatform.order.exception.IdempotencyConflictException;
+import com.orderplatform.order.exception.ResourceNotFoundException;
+import com.orderplatform.order.repository.OrderRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.Optional;
+
+/**
+ * Place, view, list and cancel a customer's own orders. The rules (merging, limits, status moves)
+ * live in {@link Order}; the userId always comes from the caller's JWT, never from the request body.
+ */
+@Service
+@RequiredArgsConstructor
+public class OrderService {
+
+    static final String CANCELLED_BY_CUSTOMER = "Cancelled by customer";
+
+    /** Newest first; id breaks ties so an order never shows up on two pages. */
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "createdAt", "id");
+
+    private final OrderRepository orderRepository;
+    private final TransactionTemplate transactionTemplate;
+
+    /**
+     * Saves the order as CREATED with no prices; Product checks the products and stock later.
+     * A repeated key (double click, or a retry after a lost reply) returns the first order instead.
+     *
+     * <p>Not @Transactional: when two clicks arrive together the database refuses the second save,
+     * and that failed transaction must end before the first order can be read.
+     */
+    public OrderResponse place(Long userId, String idempotencyKey, PlaceOrderRequest request) {
+        Order order = new Order(userId, idempotencyKey);
+        for (OrderItemRequest item : request.items()) {
+            order.addItem(item.productId(), item.quantity());
+        }
+
+        Optional<OrderResponse> earlier = findEarlier(order);
+        if (earlier.isPresent()) {
+            return earlier.get();
+        }
+        try {
+            return transactionTemplate.execute(status -> OrderResponse.from(orderRepository.saveAndFlush(order)));
+        } catch (DataIntegrityViolationException ex) {
+            // The other click won the race; if it wasn't that, the error is real
+            return findEarlier(order).orElseThrow(() -> ex);
+        }
+    }
+
+    /** The order already placed with the same key; refused if that order had different items. */
+    private Optional<OrderResponse> findEarlier(Order order) {
+        return transactionTemplate.execute(status -> orderRepository
+                .findByUserIdAndIdempotencyKey(order.getUserId(), order.getIdempotencyKey())
+                .map(earlier -> {
+                    if (!earlier.hasSameItemsAs(order)) {
+                        throw new IdempotencyConflictException(
+                                "This Idempotency-Key was already used for an order with different items");
+                    }
+                    return OrderResponse.from(earlier);
+                }));
+    }
+
+    @Transactional(readOnly = true)
+    public OrderResponse get(Long userId, Long orderId) {
+        return OrderResponse.from(findOwn(userId, orderId));
+    }
+
+    /** Uses only the page number and size; the order is always newest first. */
+    @Transactional(readOnly = true)
+    public PageResponse<OrderResponse> listMine(Long userId, Pageable pageable) {
+        Pageable newestFirst = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), NEWEST_FIRST);
+        return PageResponse.from(orderRepository.findByUserId(userId, newestFirst).map(OrderResponse::from));
+    }
+
+    @Transactional
+    public OrderResponse cancel(Long userId, Long orderId) {
+        Order order = findOwn(userId, orderId);
+        order.cancel(CANCELLED_BY_CUSTOMER);
+        // flush now so a clash with another update of this order (@Version) fails here,
+        // and the response carries the new updatedAt
+        return OrderResponse.from(orderRepository.saveAndFlush(order));
+    }
+
+    /** Someone else's order looks the same as a missing one, so ids can't be probed. */
+    private Order findOwn(Long userId, Long orderId) {
+        return orderRepository.findByIdAndUserId(orderId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order " + orderId + " not found"));
+    }
+}
