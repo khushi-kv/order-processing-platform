@@ -28,6 +28,14 @@ spring:
     locations: classpath:db/migration
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        # If Kafka is down, give up after 3 s (default 60 s) so the customer isn't kept waiting
+        max.block.ms: 3000
+        # Plain JSON only: other services shouldn't depend on our Java class names
+        spring.json.add.type.headers: false
     consumer:
       group-id: order-service
       auto-offset-reset: earliest
