@@ -5,10 +5,12 @@ import com.orderplatform.order.dto.OrderResponse;
 import com.orderplatform.order.dto.PageResponse;
 import com.orderplatform.order.dto.PlaceOrderRequest;
 import com.orderplatform.order.entity.Order;
+import com.orderplatform.order.event.OrderCreatedEvent;
 import com.orderplatform.order.exception.IdempotencyConflictException;
 import com.orderplatform.order.exception.ResourceNotFoundException;
 import com.orderplatform.order.repository.OrderRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -34,6 +36,7 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final TransactionTemplate transactionTemplate;
+    private final ApplicationEventPublisher events;
 
     /**
      * Saves the order as CREATED with no prices; Product checks the products and stock later.
@@ -53,7 +56,12 @@ public class OrderService {
             return earlier.get();
         }
         try {
-            return transactionTemplate.execute(status -> OrderResponse.from(orderRepository.saveAndFlush(order)));
+            return transactionTemplate.execute(status -> {
+                Order saved = orderRepository.saveAndFlush(order);
+                // Goes to Kafka only after this transaction commits (see OrderEventPublisher)
+                events.publishEvent(OrderCreatedEvent.from(saved));
+                return OrderResponse.from(saved);
+            });
         } catch (DataIntegrityViolationException ex) {
             // The other click won the race; if it wasn't that, the error is real
             return findEarlier(order).orElseThrow(() -> ex);

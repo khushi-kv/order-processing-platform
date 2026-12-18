@@ -5,15 +5,18 @@ import com.orderplatform.order.dto.OrderItemResponse;
 import com.orderplatform.order.dto.PlaceOrderRequest;
 import com.orderplatform.order.entity.Order;
 import com.orderplatform.order.entity.OrderStatus;
+import com.orderplatform.order.event.OrderCreatedEvent;
 import com.orderplatform.order.exception.InvalidOrderStateException;
 import com.orderplatform.order.exception.ResourceNotFoundException;
 import com.orderplatform.order.repository.OrderRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -30,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Order rules with the database mocked. */
@@ -41,6 +45,9 @@ class OrderServiceTest {
 
     @Mock
     private OrderRepository orderRepository;
+
+    @Mock
+    private ApplicationEventPublisher events;
 
     @Spy
     private TransactionTemplate transactionTemplate = new TransactionTemplate(mock(PlatformTransactionManager.class));
@@ -63,6 +70,21 @@ class OrderServiceTest {
     }
 
     @Test
+    void placeAnnouncesTheOrderWithMergedItems() {
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(call -> call.getArgument(0));
+
+        orderService.place(USER, KEY, request(new OrderItemRequest(1L, 2), new OrderItemRequest(1L, 1)));
+
+        var announced = ArgumentCaptor.forClass(OrderCreatedEvent.class);
+        verify(events).publishEvent(announced.capture());
+        assertThat(announced.getValue().userId()).isEqualTo(USER);
+        assertThat(announced.getValue().items()).containsExactly(new OrderCreatedEvent.Item(1L, 3));
+        assertThat(announced.getValue().eventId()).isNotNull();
+        assertThat(announced.getValue().correlationId()).isNotBlank();
+        assertThat(announced.getValue().occurredAt()).isNotNull();
+    }
+
+    @Test
     void placeSavesNothingWhenMergedLinesExceedTheLimit() {
         var tooMany = request(new OrderItemRequest(1L, 60), new OrderItemRequest(1L, 41));
 
@@ -78,6 +100,7 @@ class OrderServiceTest {
 
         var request = request(new OrderItemRequest(1L, 1));
         assertThatThrownBy(() -> orderService.place(USER, KEY, request)).isSameAs(broken);
+        verifyNoInteractions(events);
     }
 
     @Test
