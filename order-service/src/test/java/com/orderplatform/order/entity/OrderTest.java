@@ -3,6 +3,9 @@ package com.orderplatform.order.entity;
 import com.orderplatform.order.exception.InvalidOrderStateException;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -108,5 +111,47 @@ class OrderTest {
 
         assertThatThrownBy(() -> new Order(7L, " ")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Order(7L, tooLong)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void stockReservedKeepsEachPriceAndTheTotal() {
+        Order order = new Order(7L, "key-1");
+        order.addItem(1L, 2);
+        order.addItem(2L, 1);
+
+        order.markStockReserved(Map.of(1L, new BigDecimal("499.00"), 2L, new BigDecimal("100.00")),
+                new BigDecimal("1098.00"));
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.STOCK_RESERVED);
+        assertThat(order.getTotalAmount()).isEqualByComparingTo("1098.00");
+        assertThat(order.getItems().get(0).getUnitPrice()).isEqualByComparingTo("499.00");
+        assertThat(order.getItems().get(1).getUnitPrice()).isEqualByComparingTo("100.00");
+    }
+
+    @Test
+    void stockReservedWithAMissingPriceChangesNothing() {
+        Order order = new Order(7L, "key-1");
+        order.addItem(1L, 2);
+        order.addItem(2L, 1);
+
+        assertThatThrownBy(() -> order.markStockReserved(Map.of(1L, new BigDecimal("499.00")),
+                new BigDecimal("998.00")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("no valid price for product 2");
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CREATED);
+        assertThat(order.getTotalAmount()).isNull();
+        assertThat(order.getItems().get(0).getUnitPrice()).isNull();
+    }
+
+    @Test
+    void aCancelledOrderCannotBecomeStockReserved() {
+        Order order = new Order(7L, "key-1");
+        order.addItem(1L, 2);
+        order.cancel("Cancelled by customer");
+
+        assertThatThrownBy(() -> order.markStockReserved(Map.of(1L, new BigDecimal("499.00")),
+                new BigDecimal("998.00")))
+                .isInstanceOf(InvalidOrderStateException.class);
+        assertThat(order.getTotalAmount()).isNull();
     }
 }

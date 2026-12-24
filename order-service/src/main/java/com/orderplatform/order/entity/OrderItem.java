@@ -49,4 +49,8 @@ public class OrderItem {
     void addQuantity(int more) {
         quantity += more;
     }
+
+    void setUnitPrice(BigDecimal unitPrice) {
+        this.unitPrice = unitPrice;
+    }
 }

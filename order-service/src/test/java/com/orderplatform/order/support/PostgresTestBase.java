@@ -1,5 +1,6 @@
 package com.orderplatform.order.support;
 
+import com.orderplatform.order.config.KafkaTopicConfig;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.kafka.test.context.EmbeddedKafka;
@@ -18,7 +19,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {
         "app.jwt.secret=test-secret-that-is-at-least-32-characters-long",
         "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}"})
-@EmbeddedKafka
+@EmbeddedKafka(topics = {KafkaTopicConfig.STOCK_RESERVED, KafkaTopicConfig.STOCK_FAILED}, partitions = 3)
 public abstract class PostgresTestBase {
 
     @ServiceConnection
