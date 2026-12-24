@@ -133,6 +133,26 @@ public class Order {
         return items.stream().collect(Collectors.toMap(OrderItem::getProductId, OrderItem::getQuantity));
     }
 
+    /**
+     * Product has held the stock: keep each line's price and the total. Every line must have a
+     * price, otherwise nothing changes. Only allowed from CREATED.
+     */
+    public void markStockReserved(Map<Long, BigDecimal> unitPrices, BigDecimal total) {
+        if (total == null || total.signum() <= 0) {
+            throw new IllegalArgumentException("Order " + id + ": total must be positive");
+        }
+        for (OrderItem item : items) {
+            BigDecimal price = unitPrices.get(item.getProductId());
+            if (price == null || price.signum() <= 0) {
+                throw new IllegalArgumentException(
+                        "Order " + id + ": no valid price for product " + item.getProductId());
+            }
+        }
+        moveTo(OrderStatus.STOCK_RESERVED);
+        items.forEach(item -> item.setUnitPrice(unitPrices.get(item.getProductId())));
+        this.totalAmount = total;
+    }
+
     /** Cancels the order, keeping why. Refused once the order is CONFIRMED or already CANCELLED. */
     public void cancel(String reason) {
         if (reason == null || reason.isBlank()) {

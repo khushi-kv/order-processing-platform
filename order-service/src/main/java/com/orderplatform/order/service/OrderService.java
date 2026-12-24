@@ -5,10 +5,14 @@ import com.orderplatform.order.dto.OrderResponse;
 import com.orderplatform.order.dto.PageResponse;
 import com.orderplatform.order.dto.PlaceOrderRequest;
 import com.orderplatform.order.entity.Order;
+import com.orderplatform.order.entity.OrderStatus;
+import com.orderplatform.order.event.OrderCreatedEvent;
 import com.orderplatform.order.exception.IdempotencyConflictException;
 import com.orderplatform.order.exception.ResourceNotFoundException;
 import com.orderplatform.order.repository.OrderRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -17,12 +21,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
+import java.util.Map;
 import java.util.Optional;
 
 /**
  * Place, view, list and cancel a customer's own orders. The rules (merging, limits, status moves)
  * live in {@link Order}; the userId always comes from the caller's JWT, never from the request body.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OrderService {
@@ -34,6 +41,7 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final TransactionTemplate transactionTemplate;
+    private final ApplicationEventPublisher events;
 
     /**
      * Saves the order as CREATED with no prices; Product checks the products and stock later.
@@ -53,7 +61,12 @@ public class OrderService {
             return earlier.get();
         }
         try {
-            return transactionTemplate.execute(status -> OrderResponse.from(orderRepository.saveAndFlush(order)));
+            return transactionTemplate.execute(status -> {
+                Order saved = orderRepository.saveAndFlush(order);
+                // Goes to Kafka only after this transaction commits (see OrderEventPublisher)
+                events.publishEvent(OrderCreatedEvent.from(saved));
+                return OrderResponse.from(saved);
+            });
         } catch (DataIntegrityViolationException ex) {
             // The other click won the race; if it wasn't that, the error is real
             return findEarlier(order).orElseThrow(() -> ex);
@@ -92,6 +105,41 @@ public class OrderService {
         // flush now so a clash with another update of this order (@Version) fails here,
         // and the response carries the new updatedAt
         return OrderResponse.from(orderRepository.saveAndFlush(order));
+    }
+
+    /**
+     * Product held the stock: keep the prices and total, status STOCK_RESERVED. A repeated reply,
+     * or one for an order that is no longer CREATED (e.g. the customer cancelled first), changes nothing.
+     */
+    @Transactional
+    public void recordStockReserved(Long orderId, Map<Long, BigDecimal> unitPrices, BigDecimal total) {
+        Order order = orderRepository.findById(orderId).orElse(null);
+        if (order == null) {
+            log.warn("stock-reserved for unknown order {}: skipped", orderId);
+        } else if (order.getStatus() != OrderStatus.CREATED) {
+            // The stock stays held for now; giving it back after a cancel is the failure-paths step
+            log.info("stock-reserved for order {} ignored: it is already {}", orderId, order.getStatus());
+        } else {
+            order.markStockReserved(unitPrices, total);
+            log.info("Order {} is STOCK_RESERVED (total {})", orderId, total);
+        }
+    }
+
+    /** Product couldn't hold the stock: cancel with its reason. Same skip rules as above. */
+    @Transactional
+    public void recordStockFailed(Long orderId, String reason) {
+        Order order = orderRepository.findById(orderId).orElse(null);
+        if (order == null) {
+            log.warn("stock-failed for unknown order {}: skipped", orderId);
+        } else if (order.getStatus() != OrderStatus.CREATED) {
+            log.info("stock-failed for order {} ignored: it is already {}", orderId, order.getStatus());
+        } else {
+            // cancel_reason is required and at most 255 characters
+            String why = (reason == null || reason.isBlank()) ? "Stock could not be reserved"
+                    : reason.substring(0, Math.min(reason.length(), 255));
+            order.cancel(why);
+            log.info("Order {} is CANCELLED: {}", orderId, why);
+        }
     }
 
     /** Someone else's order looks the same as a missing one, so ids can't be probed. */
