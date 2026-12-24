@@ -5,11 +5,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 
-/** Topics this service sends to; created at startup if they don't exist yet. */
+/** Topic names Order uses. It creates the one it sends to; Product creates the two stock replies. */
 @Configuration
 public class KafkaTopicConfig {
 
     public static final String ORDER_CREATED = "order-created";
+    public static final String STOCK_RESERVED = "stock-reserved";
+    public static final String STOCK_FAILED = "stock-failed";
 
     /** 3 partitions: up to 3 copies of Product Service can share the work. One broker, so 1 replica. */
     @Bean
