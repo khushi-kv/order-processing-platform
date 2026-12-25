@@ -18,8 +18,32 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
+      # All copies of Payment Service form one team: each order is handled by only one of them
       group-id: payment-service
+      # A brand-new team starts from the oldest waiting message, so no order is skipped
       auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Wraps the JSON reader: a broken message is logged and skipped instead of retried forever
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        # Messages carry plain JSON (no Java class name), so say which class to read it into
+        spring.json.value.default.type: com.orderplatform.payment.event.StockReservedEvent
+        spring.json.use.type.headers: false
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        # If Kafka is down, give up after 3 s (default 60 s)
+        max.block.ms: 3000
+        # Plain JSON only: other services shouldn't depend on our Java class names
+        spring.json.add.type.headers: false
+
+app:
+  payment:
+    mock:
+      # The mock gateway approves up to this amount (in rupees) and declines anything above it
+      decline-above: 1000
 
 management:
   endpoints:

@@ -15,7 +15,7 @@ public class MockPaymentGateway implements PaymentGateway {
 
     private final BigDecimal declineAbove;
 
-    public MockPaymentGateway(@Value("${app.payment.mock.decline-above:1000}") BigDecimal declineAbove) {
+    public MockPaymentGateway(@Value("${app.payment.mock.decline-above}") BigDecimal declineAbove) {
         this.declineAbove = declineAbove;
     }
 
