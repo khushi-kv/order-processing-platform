@@ -154,4 +154,25 @@ class OrderTest {
                 .isInstanceOf(InvalidOrderStateException.class);
         assertThat(order.getTotalAmount()).isNull();
     }
+
+    @Test
+    void aPaidOrderIsConfirmedAndCanNoLongerBeCancelled() {
+        Order order = new Order(7L, "key-1");
+        order.addItem(1L, 1);
+        order.markStockReserved(Map.of(1L, new BigDecimal("499.00")), new BigDecimal("499.00"));
+
+        order.confirm();
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+        assertThatThrownBy(() -> order.cancel("Too late")).isInstanceOf(InvalidOrderStateException.class);
+    }
+
+    @Test
+    void anOrderWithoutReservedStockCannotBeConfirmed() {
+        Order order = new Order(7L, "key-1");
+        order.addItem(1L, 1);
+
+        assertThatThrownBy(order::confirm).isInstanceOf(InvalidOrderStateException.class);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CREATED);
+    }
 }

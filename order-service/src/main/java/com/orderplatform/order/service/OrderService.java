@@ -134,12 +134,51 @@ public class OrderService {
         } else if (order.getStatus() != OrderStatus.CREATED) {
             log.info("stock-failed for order {} ignored: it is already {}", orderId, order.getStatus());
         } else {
-            // cancel_reason is required and at most 255 characters
-            String why = (reason == null || reason.isBlank()) ? "Stock could not be reserved"
-                    : reason.substring(0, Math.min(reason.length(), 255));
-            order.cancel(why);
-            log.info("Order {} is CANCELLED: {}", orderId, why);
+            order.cancel(cancelReason(reason, "Stock could not be reserved"));
+            log.info("Order {} is CANCELLED: {}", orderId, order.getCancelReason());
         }
+    }
+
+    /**
+     * The order is paid: CONFIRMED. A repeated reply changes nothing.
+     *
+     * <p>If the order is still CREATED, stock-reserved hasn't been handled yet (it is another topic,
+     * so the two can arrive in any sequence). confirm() then throws and Kafka tries again shortly.
+     */
+    @Transactional
+    public void recordPaymentSucceeded(Long orderId) {
+        Order order = orderRepository.findById(orderId).orElse(null);
+        if (order == null) {
+            log.warn("payment-success for unknown order {}: skipped", orderId);
+        } else if (order.getStatus() == OrderStatus.CANCELLED) {
+            // The customer cancelled while we were charging; giving the money back is phase 2 (refunds)
+            log.warn("payment-success for order {} ignored: it is already CANCELLED, needs a refund", orderId);
+        } else if (order.getStatus() == OrderStatus.CONFIRMED) {
+            log.info("payment-success for order {} ignored: it is already CONFIRMED", orderId);
+        } else {
+            order.confirm();
+            log.info("Order {} is CONFIRMED", orderId);
+        }
+    }
+
+    /** The payment was declined: cancel with the reason. A finished order stays as it is. */
+    @Transactional
+    public void recordPaymentFailed(Long orderId, String reason) {
+        Order order = orderRepository.findById(orderId).orElse(null);
+        if (order == null) {
+            log.warn("payment-failed for unknown order {}: skipped", orderId);
+        } else if (order.getStatus().isFinal()) {
+            log.info("payment-failed for order {} ignored: it is already {}", orderId, order.getStatus());
+        } else {
+            // The stock stays held for now; giving it back is the failure-paths step
+            order.cancel(cancelReason(reason == null ? null : "Payment failed: " + reason, "Payment failed"));
+            log.info("Order {} is CANCELLED: {}", orderId, order.getCancelReason());
+        }
+    }
+
+    /** cancel_reason is required and at most 255 characters. */
+    private static String cancelReason(String reason, String fallback) {
+        return (reason == null || reason.isBlank()) ? fallback : reason.substring(0, Math.min(reason.length(), 255));
     }
 
     /** Someone else's order looks the same as a missing one, so ids can't be probed. */

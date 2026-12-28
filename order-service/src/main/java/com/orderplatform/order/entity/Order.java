@@ -153,6 +153,11 @@ public class Order {
         this.totalAmount = total;
     }
 
+    /** The order is paid. Only allowed from STOCK_RESERVED. */
+    public void confirm() {
+        moveTo(OrderStatus.CONFIRMED);
+    }
+
     /** Cancels the order, keeping why. Refused once the order is CONFIRMED or already CANCELLED. */
     public void cancel(String reason) {
         if (reason == null || reason.isBlank()) {
