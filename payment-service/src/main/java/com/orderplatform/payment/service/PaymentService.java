@@ -1,6 +1,8 @@
 package com.orderplatform.payment.service;
 
+import com.orderplatform.payment.dto.PaymentResponse;
 import com.orderplatform.payment.entity.Payment;
+import com.orderplatform.payment.exception.ResourceNotFoundException;
 import com.orderplatform.payment.gateway.PaymentGateway;
 import com.orderplatform.payment.gateway.PaymentGateway.ChargeResult;
 import com.orderplatform.payment.repository.PaymentRepository;
@@ -52,5 +54,12 @@ public class PaymentService {
                 ? Payment.succeeded(orderId, amount, result.transactionId())
                 : Payment.failed(orderId, amount, result.declineReason());
         return paymentRepository.save(payment);
+    }
+
+    /** The payment of one order, for the admin API; 404 if the order was never charged. */
+    public PaymentResponse getByOrderId(Long orderId) {
+        return paymentRepository.findByOrderId(orderId)
+                .map(PaymentResponse::from)
+                .orElseThrow(() -> new ResourceNotFoundException("No payment found for order " + orderId));
     }
 }
