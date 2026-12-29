@@ -6,6 +6,7 @@ import com.orderplatform.order.dto.PageResponse;
 import com.orderplatform.order.dto.PlaceOrderRequest;
 import com.orderplatform.order.entity.Order;
 import com.orderplatform.order.entity.OrderStatus;
+import com.orderplatform.order.event.OrderCancelledEvent;
 import com.orderplatform.order.event.OrderCreatedEvent;
 import com.orderplatform.order.exception.IdempotencyConflictException;
 import com.orderplatform.order.exception.ResourceNotFoundException;
@@ -98,26 +99,32 @@ public class OrderService {
         return PageResponse.from(orderRepository.findByUserId(userId, newestFirst).map(OrderResponse::from));
     }
 
+    /** Also tells Product to give back the stock, if it holds any for this order. */
     @Transactional
     public OrderResponse cancel(Long userId, Long orderId) {
         Order order = findOwn(userId, orderId);
         order.cancel(CANCELLED_BY_CUSTOMER);
         // flush now so a clash with another update of this order (@Version) fails here,
         // and the response carries the new updatedAt
-        return OrderResponse.from(orderRepository.saveAndFlush(order));
+        Order saved = orderRepository.saveAndFlush(order);
+        events.publishEvent(OrderCancelledEvent.from(saved));
+        return OrderResponse.from(saved);
     }
 
     /**
-     * Product held the stock: keep the prices and total, status STOCK_RESERVED. A repeated reply,
-     * or one for an order that is no longer CREATED (e.g. the customer cancelled first), changes nothing.
+     * Product held the stock: keep the prices and total, status STOCK_RESERVED. A repeated reply
+     * changes nothing. If the order was cancelled in the meantime, Product may have read that cancel
+     * before it held the stock, so order-cancelled is sent again.
      */
     @Transactional
     public void recordStockReserved(Long orderId, Map<Long, BigDecimal> unitPrices, BigDecimal total) {
         Order order = orderRepository.findById(orderId).orElse(null);
         if (order == null) {
             log.warn("stock-reserved for unknown order {}: skipped", orderId);
+        } else if (order.getStatus() == OrderStatus.CANCELLED) {
+            log.info("stock-reserved for order {}, which is already CANCELLED: asking for the stock back", orderId);
+            events.publishEvent(OrderCancelledEvent.from(order));
         } else if (order.getStatus() != OrderStatus.CREATED) {
-            // The stock stays held for now; giving it back after a cancel is the failure-paths step
             log.info("stock-reserved for order {} ignored: it is already {}", orderId, order.getStatus());
         } else {
             order.markStockReserved(unitPrices, total);
@@ -125,7 +132,7 @@ public class OrderService {
         }
     }
 
-    /** Product couldn't hold the stock: cancel with its reason. Same skip rules as above. */
+    /** Product couldn't hold the stock: cancel with its reason. Nothing is held, so nothing to give back. */
     @Transactional
     public void recordStockFailed(Long orderId, String reason) {
         Order order = orderRepository.findById(orderId).orElse(null);
@@ -161,7 +168,7 @@ public class OrderService {
         }
     }
 
-    /** The payment was declined: cancel with the reason. A finished order stays as it is. */
+    /** The payment was declined: cancel with the reason and give the stock back. A finished order stays as it is. */
     @Transactional
     public void recordPaymentFailed(Long orderId, String reason) {
         Order order = orderRepository.findById(orderId).orElse(null);
@@ -170,8 +177,8 @@ public class OrderService {
         } else if (order.getStatus().isFinal()) {
             log.info("payment-failed for order {} ignored: it is already {}", orderId, order.getStatus());
         } else {
-            // The stock stays held for now; giving it back is the failure-paths step
             order.cancel(cancelReason(reason == null ? null : "Payment failed: " + reason, "Payment failed"));
+            events.publishEvent(OrderCancelledEvent.from(order));
             log.info("Order {} is CANCELLED: {}", orderId, order.getCancelReason());
         }
     }

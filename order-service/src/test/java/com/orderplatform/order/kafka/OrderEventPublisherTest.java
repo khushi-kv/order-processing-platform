@@ -19,10 +19,12 @@ import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,7 +56,7 @@ class OrderEventPublisherTest extends PostgresTestBase {
         Long orderId = orderService.place(USER, key, request).id();
         orderService.place(USER, key, request);
 
-        List<ConsumerRecord<String, String>> sent = messagesFor(orderId);
+        List<ConsumerRecord<String, String>> sent = messagesFor(KafkaTopicConfig.ORDER_CREATED, orderId);
 
         assertThat(sent).hasSize(1);
         assertThat(sent.getFirst().value())
@@ -72,7 +74,7 @@ class OrderEventPublisherTest extends PostgresTestBase {
             status.setRollbackOnly();
         });
 
-        assertThat(messagesFor(rolledBack)).isEmpty();
+        assertThat(messagesFor(KafkaTopicConfig.ORDER_CREATED, rolledBack)).isEmpty();
     }
 
     @Test
@@ -84,14 +86,70 @@ class OrderEventPublisherTest extends PostgresTestBase {
         assertThatCode(() -> new OrderEventPublisher(down).onOrderCreated(event(13L))).doesNotThrowAnyException();
     }
 
+    @Test
+    void aCustomerCancelAsksForTheStockBack() {
+        Long orderId = placeOrder();
+        orderService.cancel(USER, orderId);
+
+        List<ConsumerRecord<String, String>> sent = messagesFor(KafkaTopicConfig.ORDER_CANCELLED, orderId);
+
+        assertThat(sent).hasSize(1);
+        assertThat(sent.getFirst().value())
+                .contains("\"orderId\":" + orderId, "\"reason\":\"Cancelled by customer\"");
+    }
+
+    @Test
+    void aDeclinedPaymentAsksForTheStockBackOnce() {
+        Long orderId = placeOrder();
+        reserveStock(orderId);
+        orderService.recordPaymentFailed(orderId, "Card declined");
+        orderService.recordPaymentFailed(orderId, "Card declined");
+
+        List<ConsumerRecord<String, String>> sent = messagesFor(KafkaTopicConfig.ORDER_CANCELLED, orderId);
+
+        assertThat(sent).hasSize(1);
+        assertThat(sent.getFirst().value()).contains("\"reason\":\"Payment failed: Card declined\"");
+    }
+
+    @Test
+    void stockHeldAfterTheCancelIsAskedForAgain() {
+        Long orderId = placeOrder();
+        orderService.cancel(USER, orderId);
+        reserveStock(orderId);
+
+        assertThat(messagesFor(KafkaTopicConfig.ORDER_CANCELLED, orderId)).hasSize(2);
+    }
+
+    @Test
+    void anOrderThatHoldsNoStockOrIsPaidAsksForNothingBack() {
+        Long outOfStock = placeOrder();
+        orderService.recordStockFailed(outOfStock, "Insufficient stock");
+        Long paid = placeOrder();
+        reserveStock(paid);
+        orderService.recordPaymentSucceeded(paid);
+        reserveStock(paid); // a repeated reply
+
+        assertThat(messagesFor(KafkaTopicConfig.ORDER_CANCELLED, outOfStock)).isEmpty();
+        assertThat(messagesFor(KafkaTopicConfig.ORDER_CANCELLED, paid)).isEmpty();
+    }
+
+    private Long placeOrder() {
+        var request = new PlaceOrderRequest(List.of(new OrderItemRequest(1L, 3)));
+        return orderService.place(USER, UUID.randomUUID().toString(), request).id();
+    }
+
+    private void reserveStock(Long orderId) {
+        orderService.recordStockReserved(orderId, Map.of(1L, new BigDecimal("499.00")), new BigDecimal("1497.00"));
+    }
+
     /** Reads the whole topic, up to its current end, and keeps the messages of one order. */
-    private List<ConsumerRecord<String, String>> messagesFor(Long orderId) {
+    private List<ConsumerRecord<String, String>> messagesFor(String topic, Long orderId) {
         kafkaTemplate.flush();
         List<ConsumerRecord<String, String>> found = new ArrayList<>();
         var settings = KafkaTestUtils.consumerProps(broker, "test", false);
         try (var consumer = new DefaultKafkaConsumerFactory<>(settings,
                 new StringDeserializer(), new StringDeserializer()).createConsumer()) {
-            List<TopicPartition> partitions = consumer.partitionsFor(KafkaTopicConfig.ORDER_CREATED).stream()
+            List<TopicPartition> partitions = consumer.partitionsFor(topic).stream()
                     .map(info -> new TopicPartition(info.topic(), info.partition()))
                     .toList();
             assertThat(partitions).hasSize(3);
