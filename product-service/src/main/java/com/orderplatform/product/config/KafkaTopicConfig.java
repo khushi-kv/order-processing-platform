@@ -5,11 +5,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 
-/** Topic names Product uses. It creates the two it sends to; Order Service creates order-created. */
+/** Topic names Product uses. It creates the two it sends to; Order Service creates the two order topics. */
 @Configuration
 public class KafkaTopicConfig {
 
     public static final String ORDER_CREATED = "order-created";
+    public static final String ORDER_CANCELLED = "order-cancelled";
     public static final String STOCK_RESERVED = "stock-reserved";
     public static final String STOCK_FAILED = "stock-failed";
 
