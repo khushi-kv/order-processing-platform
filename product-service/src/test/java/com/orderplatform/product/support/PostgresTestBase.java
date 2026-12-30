@@ -19,7 +19,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {
         "app.jwt.secret=test-secret-that-is-at-least-32-characters-long",
         "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}"})
-@EmbeddedKafka(topics = KafkaTopicConfig.ORDER_CREATED, partitions = 3)
+@EmbeddedKafka(topics = {KafkaTopicConfig.ORDER_CREATED, KafkaTopicConfig.ORDER_CANCELLED}, partitions = 3)
 public abstract class PostgresTestBase {
 
     @ServiceConnection
