@@ -4,10 +4,9 @@ The working reference for this project: what is being built, the rules every ser
 where things stand. The source plan is *Order Processing Platform: Final Plan* (24 Oct 2026); this
 file records where the build deliberately differs from it.
 
-**Current state:** infrastructure, 5 service skeletons and the User Service (register, login, JWT,
-`/api/users/me`, admin seed, Swagger) are done (Day 1). Day 2, Product Service, is done
-(catalogue, stock reserve/release, concurrency test). Next is Day 3, Order Service. The auth hardening in section 8 moved to after the finish. Target finish:
-**Fri 25 Dec 2026**, working weekdays and weekends, 3–5 hrs a day (section 7). Sections 3 to 5 describe the target design.
+**Current state (1 Jan 2027):** all 5 services and the Kong gateway are built, merged and working
+together locally. Left: retries with dead-letter topics, end-to-end saga tests and deployment, planned for
+4–7 Jan 2027 (section 7).
 
 ## 1. Goal
 
@@ -49,9 +48,9 @@ needs (User has no Kafka; Notification has no database or HTTP API).
 **Auth.**
 - User Service signs the JWT with claims `iss=order-platform`, `sub=<userId>`, `email`, `role`
   (`CUSTOMER` | `ADMIN`).
-- Kong checks the signature and issuer.
-- Each service reads `userId`, `email` and `role` from the token and enforces roles itself with
-  `@PreAuthorize` (Kong only checks that the token is valid).
+- Each service with an API checks the token's signature and issuer itself, reads `userId` and `role`
+  from it, and enforces roles with `@PreAuthorize`. Kong doesn't check tokens, so a service stays
+  protected even if someone gets past the gateway.
 - Registration always creates `CUSTOMER`. The first admin is seeded from `ADMIN_EMAIL` and
   `ADMIN_PASSWORD`.
 - Product: browsing (`GET /api/products/**`) is public; creating, updating and deleting products
@@ -73,30 +72,41 @@ No stack traces or SQL in responses.
 - Every event carries `eventId`, `orderId`, `correlationId`, `occurredAt` plus its payload.
 - The Kafka key is `orderId`, so all events for one order stay in sequence.
 - Topics have 3 partitions; each service has one consumer group named after the service.
-- Every consumer is idempotent: it stores processed `eventId`s and skips repeats.
-- Consumers retry with backoff, then send the message to `<topic>.DLT`.
+- Consumers that change data are idempotent through what they already saved, not a list of
+  `eventId`s: Product finds the order's reservation, Payment the order's payment, Order the order's
+  status. Notification only logs, so a repeated message is logged again.
+- Failed messages: Order tries 10 times, 1 second apart; the other services use Spring Kafka's default
+  quick retries. After that the message is logged and dropped. **Planned:** one retry rule everywhere,
+  then a dead-letter topic.
 
 **Database.** Each service owns its schema through Flyway (`db/migration/V<n>__*.sql`). There are no
 shared tables and no cross-service joins.
 
-**Config and secrets.** Secrets come from environment variables or a git-ignored `.env`, with a
-`.env.example` beside it. Profiles are `dev` (infrastructure in Docker, services in the IDE) and
-`prod` (everything in Docker).
+**Gateway.** Kong routes by path, allows 100 requests a minute per client (10 for `/api/auth`), and
+handles CORS for a frontend on `http://localhost:5173`.
 
-**Observability.** Kong sets a correlation ID, which every service passes on in Kafka headers and
-logs. Actuator health runs on every service.
+**Config and secrets.** Secrets come from environment variables or a git-ignored `.env`;
+`user-service/.env.example` is the template. Infrastructure runs in Docker and the services on the
+host. **Planned:** everything in Docker for deployment.
+
+**Observability.** Actuator health runs on every service. Every event has a `correlationId`, but Order
+creates a new one for each event it sends. **Planned:** one id for the order's whole journey.
 
 ## 5. Saga
 
 - **Success:** Order saves `CREATED` → `order-created` → Product reserves stock → `stock-reserved`
   (with unit prices and total) → Payment charges → `payment-success` → Order marks `CONFIRMED` →
   `order-confirmed` → Notification.
-- **Out of stock:** `stock-failed` → Order marks `CANCELLED` → Notification.
+- **Out of stock:** `stock-failed` → Order marks `CANCELLED` → `order-cancelled` → Notification.
+  Product holds nothing for the order, so it releases nothing.
 - **Payment fails:** `payment-failed` → Order marks `CANCELLED` → `order-cancelled` → Product
   releases the stock and Notification tells the customer.
-- **Stuck order:** a scheduled job cancels orders still `CREATED` after 5 minutes (moved to week 2).
-- **Known limit:** saving an order and publishing its event are two separate steps. The outbox
-  pattern is the first week-2 upgrade.
+- **Customer cancels before the order is confirmed:** same as a failed payment. If Product holds the
+  stock only after it read the cancel, Order sees the late `stock-reserved` and sends
+  `order-cancelled` again.
+- **Known limits:** saving an order and publishing its event are two separate steps, so a crash or a
+  Kafka failure in between loses the event and the order gets stuck; the outbox pattern would fix it
+  (section 9). A payment that succeeds after a cancel is not refunded.
 
 **Product stock rules.**
 - Overselling is stopped with optimistic locking (`@Version`): a clashing update fails and is retried.
@@ -118,36 +128,31 @@ logs. Actuator health runs on every service.
 
 ## 7. Progress
 
-Day 1 took about 4 working days (25–28 Oct, PR merged 11 Nov), so the PDF's 26 Oct – 4 Nov dates
-are replaced by the schedule below: Mon–Thu only, 3–4 focused hours a day. No work happened
-24–26 Nov, so the end moved from 15 Dec to Thu 17 Dec. Only a few sessions happened 2–9 Dec, so on
-10 Dec the end moved again to **Fri 25 Dec**, now using weekends too.
+The plan was 10 days of work. The dates below are when each part was really done.
 
-| Day | Scope | Dates | Done when | Status |
-|---|---|---|---|---|
-| 1 | Setup: infra, 5 skeletons, JaCoCo/Sonar, User Service with JWT | 25 Oct – 11 Nov | Login returns a JWT | ✅ PR #1 merged; Sonar: 5 projects, `order-platform` gate, User Service 91.6% |
-| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23 Nov – 11 Dec | Concurrent stock test passes | ✅ Catalogue API, reserve/release with `@Version` + 10 retries with random backoff; 10 racing orders for 5 units sell exactly 5; 49 tests |
-| 3 | Order: place/view/cancel, `order-created`; Product reserves | 12–13 Dec | `stock-reserved` visible in Kafka UI | ⬜ |
-| 4 | Payment (mock behind a `PaymentGateway` interface) + success path | 14–15 Dec | Order reaches `CONFIRMED` | ⬜ |
-| 5 | Failure paths, stock release | 16 Dec | Failed payment restores stock | ⬜ |
-| 6 | Idempotency, retries, DLTs; Notification (log only) | 17 Dec | Duplicate skipped, poison message in DLT | ⬜ |
-| 7 | Kong: JWT, rate limit, CORS, correlation ID | 19 Dec | No token → 401, spam → 429 | ⬜ |
-| 8 | 2 Testcontainers saga tests, Sonar on all 5 | 20–21 Dec | `mvn verify` green everywhere | ⬜ |
-| 9 | Deployment: Dockerfiles, prod compose, VM, GitHub Actions | 22–23 Dec | Order flow works on the public URL | ⬜ |
-| 10 | README with diagrams | 24 Dec | Fresh clone runs from README | ⬜ |
+| Day | Scope | Dates | Status |
+|---|---|---|---|
+| 1 | Setup: infra, 5 skeletons, JaCoCo/Sonar, User Service with JWT | 25 Oct – 11 Nov | ✅ PR #1 |
+| 2 | Product: CRUD, stock, `@Version`, `stock_reservations` | 23 Nov – 11 Dec | ✅ PR #2; 10 racing orders for 5 units sell exactly 5 |
+| 3 | Order: place/view/cancel, `Idempotency-Key`; Product reserves stock through Kafka | 14 – 24 Dec | ✅ PR #3, PR #4 |
+| 4 | Payment (mock behind a `PaymentGateway` interface) + success path | 24 – 28 Dec | ✅ PR #5; order reaches `CONFIRMED` |
+| 5 | Failure paths, stock release | 29 – 30 Dec | ✅ PR #6; a cancelled order gives its stock back |
+| 6 | Notification (log only); retries, dead-letter topics | 31 Dec | 🔄 Notification done, PR #7; retries and dead-letter topics left |
+| 7 | Kong: routes, rate limits, CORS | 31 Dec | ✅ PR #8; spam gets 429 |
+| 8 | 2 end-to-end saga tests, Sonar on all 5 | planned 4 – 7 Jan | ⬜ 185 tests pass inside the services |
+| 9 | Deployment: Dockerfiles, prod compose, VM, GitHub Actions | planned 4 – 7 Jan | ⬜ |
+| 10 | README with diagrams | 1 Jan | 🔄 Written, PR #9; live link after deployment |
 
-**Checkpoints:** Sun 13 Dec Order publishes events; Wed 16 Dec both failure paths work; Mon 21 Dec
-`mvn verify` green. Fri 25 Dec is the buffer day. If a checkpoint is missed, cut in this order:
-GitHub Actions, then deploy with Docker Compose on the VM only.
+**If time runs short,** cut in this order: GitHub Actions, then deploy with Docker Compose on the VM only.
 
-**Cuts to fit the dates:** auth hardening (section 8) and the stuck-order timeout move to after the
-finish; no Postman polish; 2 saga tests instead of 3; Notification only logs (no
-Mailtrap); Sonar runs at milestones (after Days 4, 7, 9), not daily; no domain/HTTPS; no demo video.
+**Changes to the plan:** Kong doesn't check the JWT (the services do); the shared correlation ID, auth
+hardening (section 8) and the stuck-order timeout come later; 2 saga tests instead of 3; Notification
+only logs.
 
 **How each step is built:** plan → logic → what's missing → what can be improved, agreed before
 any code; then one small step is coded, checked and committed on its own.
 
-## 8. Auth hardening (added, not in the PDF; moved to week 2)
+## 8. Auth hardening (added, not in the PDF; after deployment)
 
 Already done: BCrypt (8–72 characters), Spring Resource Server with the algorithm pinned and the
 issuer checked, a startup check on the secret, stateless sessions, no role in registration, the same
@@ -155,18 +160,19 @@ error for an unknown email and a wrong password, `@PreAuthorize` in each service
 
 | # | Item | Estimate | Status |
 |---|---|---|---|
-| 1 | Login timing fix: run BCrypt against a dummy hash when the email is unknown | 15 min | ⬜ |
-| 2 | Refresh tokens: 15-min access token, hashed refresh token in the database, replaced on each use, reuse detection, cleanup of expired rows | 2 hrs | ⬜ |
+| 1 | Login timing fix: run BCrypt against a dummy hash when the email is unknown | 15 min | 🔄 Built on `feature/auth-hardening`, not merged |
+| 2 | Refresh tokens: 15-min access token, hashed refresh token in the database, replaced on each use, reuse detection, cleanup of expired rows | 2 hrs | 🔄 Built on `feature/auth-hardening`, not merged |
 | 3 | Logout: delete the refresh token | 20 min | ⬜ |
 | 4 | Account lockout: 5 failures lock the account for 15 min | 45 min | ⬜ |
 | 5 | README, Sonar scan, Swagger check | 20 min | ⬜ |
 
-Total about 3.5 hrs. Not planned (future work, README only): RS256, password reset, change
+About 2 hrs left. Not planned (future work, README only): RS256, password reset, change
 password, cutting off sessions after a password or role change, email verification, MFA,
 breach-password check, audit log, key rotation, OAuth login.
 
-## 9. Out of scope (week 2)
+## 9. Later
 
-Outbox pattern, refunds, shipping states, Redis cache, Prometheus + Grafana, Zipkin, auth hardening
-(section 8), Mailtrap email, demo video, real payment gateway (Stripe test mode as a second
-`PaymentGateway` implementation, using `pm_card_visa` / `pm_card_chargeDeclined`).
+Outbox pattern first. Then, if needed: refunds, stuck-order timeout, shared correlation ID, shipping
+states, Redis cache, Prometheus + Grafana, Zipkin, Mailtrap email, demo video, and a real payment
+gateway (Stripe test mode as a second `PaymentGateway` implementation, using `pm_card_visa` /
+`pm_card_chargeDeclined`). Auth hardening has its own list in section 8.
