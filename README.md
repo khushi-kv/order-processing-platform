@@ -5,7 +5,6 @@ cancelled through a Kafka-driven choreography saga. Kong is the only entry point
 each other only through Kafka events.
 
 > **Status:** all 5 services and the gateway work together locally, with 185 automated tests.
-> Next: retries with dead-letter topics, automated end-to-end tests and deployment.
 > See [PROJECT.md](PROJECT.md) for the design and conventions.
 
 ## Architecture
@@ -53,6 +52,8 @@ back any stock it holds and Notification tells the customer why:
 - **Safe to repeat.** Kafka can deliver a message twice, so stock is held once and given back once per
   order, and an order is charged once. A double click with the same `Idempotency-Key` returns the
   first order.
+- **The price is fixed when the stock is held.** It is saved with the order, so a later price change
+  doesn't affect it.
 - **Save first, then announce.** Order sends its events only after the database commit, so other
   services never hear about a change that was rolled back.
 - **Independent services.** They share only JSON, never Java classes: each service keeps its own copy
@@ -68,6 +69,11 @@ back any stock it holds and Notification tells the customer why:
 - Notifications are written to the log, not emailed.
 - A message can be lost if a service or Kafka fails right after a save. An outbox would fix this.
 - A message that keeps failing is dropped after a few tries. Dead-letter topics are the next step.
+
+### What's next
+
+- **Now:** retries with dead-letter topics, automated end-to-end tests, deployment
+- **Later:** outbox for lost messages, refresh tokens and logout, refunds with Stripe test mode
 
 ## Stack
 
@@ -173,6 +179,9 @@ without it), plus `ADMIN_EMAIL` and `ADMIN_PASSWORD` to seed the admin.
 ```bash
 cd <service> && ./mvnw verify    # tests + JaCoCo report in target/site/jacoco
 ```
+
+Docker must be running: the tests use a real, temporary PostgreSQL (Testcontainers) and an in-memory
+Kafka, so they never touch your local data.
 
 SonarQube analysis (quality gate `order-platform`: 80% coverage on new code, no new issues). Put a
 global analysis token in the root `.env` as `SONAR_TOKEN`, then from a service folder:
