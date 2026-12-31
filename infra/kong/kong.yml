@@ -1,6 +1,24 @@
 # Kong 3 declarative config (DB-less).
-# Routes only for now; JWT, rate limiting, CORS and correlation ID are added on Day 7.
+# Kong routes and limits requests; each service checks the JWT itself.
+# Kong reads this file only when it starts: docker compose restart kong
 _format_version: "3.0"
+
+plugins:
+  # Every client (by IP address) may send 100 requests a minute; after that Kong answers 429.
+  # local = each Kong counts in its own memory, which is enough for one Kong
+  - name: rate-limiting
+    config:
+      minute: 100
+      limit_by: ip
+      policy: local
+  # Lets a frontend in the browser call the API from another address (5173 = Vite's usual port).
+  # Kong answers the browser's OPTIONS permission check itself; it never reaches a service
+  - name: cors
+    config:
+      origins: [http://localhost:5173]
+      methods: [GET, POST, PUT, DELETE, OPTIONS]
+      headers: [Authorization, Content-Type, Idempotency-Key]
+      max_age: 3600
 
 services:
   - name: user-service
@@ -9,6 +27,13 @@ services:
       - name: auth-route
         paths: [/api/auth]
         strip_path: false
+        plugins:
+          # Stricter than the rest, so nobody can guess passwords quickly
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
       - name: users-route
         paths: [/api/users]
         strip_path: false
@@ -16,15 +41,9 @@ services:
   - name: product-service
     url: http://host.docker.internal:8082
     routes:
-      # Public catalogue reads
-      - name: products-read-route
+      # Product Service decides who may do what: anyone can read, only an admin can change
+      - name: products-route
         paths: [/api/products]
-        methods: [GET]
-        strip_path: false
-      # Admin writes; JWT plugin attaches here on Day 7
-      - name: products-write-route
-        paths: [/api/products]
-        methods: [POST, PUT, DELETE]
         strip_path: false
 
   - name: order-service
