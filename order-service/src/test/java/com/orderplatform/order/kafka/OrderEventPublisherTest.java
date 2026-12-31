@@ -121,16 +121,42 @@ class OrderEventPublisherTest extends PostgresTestBase {
     }
 
     @Test
-    void anOrderThatHoldsNoStockOrIsPaidAsksForNothingBack() {
-        Long outOfStock = placeOrder();
-        orderService.recordStockFailed(outOfStock, "Insufficient stock");
-        Long paid = placeOrder();
-        reserveStock(paid);
-        orderService.recordPaymentSucceeded(paid);
-        reserveStock(paid); // a repeated reply
+    void anOutOfStockOrderIsAnnouncedAsCancelledOnce() {
+        Long orderId = placeOrder();
+        orderService.recordStockFailed(orderId, "Insufficient stock");
+        orderService.recordStockFailed(orderId, "Insufficient stock");
 
-        assertThat(messagesFor(KafkaTopicConfig.ORDER_CANCELLED, outOfStock)).isEmpty();
-        assertThat(messagesFor(KafkaTopicConfig.ORDER_CANCELLED, paid)).isEmpty();
+        List<ConsumerRecord<String, String>> sent = messagesFor(KafkaTopicConfig.ORDER_CANCELLED, orderId);
+
+        assertThat(sent).hasSize(1);
+        assertThat(sent.getFirst().value()).contains("\"userId\":7", "\"reason\":\"Insufficient stock\"");
+    }
+
+    @Test
+    void aPaidOrderIsAnnouncedAsConfirmedOnceAndKeepsItsStock() {
+        Long orderId = placeOrder();
+        reserveStock(orderId);
+        orderService.recordPaymentSucceeded(orderId);
+        orderService.recordPaymentSucceeded(orderId);
+        reserveStock(orderId); // a repeated reply
+
+        List<ConsumerRecord<String, String>> sent = messagesFor(KafkaTopicConfig.ORDER_CONFIRMED, orderId);
+
+        assertThat(sent).hasSize(1);
+        assertThat(sent.getFirst().value())
+                .contains("\"orderId\":" + orderId, "\"userId\":7", "\"totalAmount\":1497.00");
+        assertThat(messagesFor(KafkaTopicConfig.ORDER_CANCELLED, orderId)).isEmpty();
+    }
+
+    @Test
+    void aPaymentAfterTheCancelIsNotAnnouncedAsConfirmed() {
+        Long orderId = placeOrder();
+        reserveStock(orderId);
+        orderService.cancel(USER, orderId);
+        orderService.recordPaymentSucceeded(orderId);
+
+        assertThat(messagesFor(KafkaTopicConfig.ORDER_CONFIRMED, orderId)).isEmpty();
+        assertThat(messagesFor(KafkaTopicConfig.ORDER_CANCELLED, orderId)).hasSize(1);
     }
 
     private Long placeOrder() {

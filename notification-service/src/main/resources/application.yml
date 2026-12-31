@@ -7,8 +7,17 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
+      # All copies of Notification Service form one team: each message is handled by only one of them
       group-id: notification-service
+      # A brand-new team starts from the oldest waiting message, so no order is skipped
       auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Wraps the JSON reader: a broken message is logged and skipped instead of retried forever
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        # Messages carry plain JSON (no Java class name); each listener names its own class
+        spring.json.use.type.headers: false
 
 management:
   endpoints:

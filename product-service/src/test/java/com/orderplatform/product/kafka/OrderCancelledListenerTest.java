@@ -90,7 +90,7 @@ class OrderCancelledListenerTest extends PostgresTestBase {
     private void sendOrderCancelled(long orderId) {
         kafkaTemplate.send(KafkaTopicConfig.ORDER_CANCELLED, "same-key", Map.of(
                 "eventId", UUID.randomUUID(), "orderId", orderId, "correlationId", "corr-" + orderId,
-                "occurredAt", Instant.now(), "reason", "Payment failed: Card declined"));
+                "occurredAt", Instant.now(), "userId", 7, "reason", "Payment failed: Card declined"));
     }
 
     private int stock() {

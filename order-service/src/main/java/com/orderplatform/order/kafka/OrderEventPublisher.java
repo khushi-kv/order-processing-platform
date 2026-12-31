@@ -2,6 +2,7 @@ package com.orderplatform.order.kafka;
 
 import com.orderplatform.order.config.KafkaTopicConfig;
 import com.orderplatform.order.event.OrderCancelledEvent;
+import com.orderplatform.order.event.OrderConfirmedEvent;
 import com.orderplatform.order.event.OrderCreatedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +28,11 @@ public class OrderEventPublisher {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderCreated(OrderCreatedEvent event) {
         send(KafkaTopicConfig.ORDER_CREATED, event.orderId(), event);
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onOrderConfirmed(OrderConfirmedEvent event) {
+        send(KafkaTopicConfig.ORDER_CONFIRMED, event.orderId(), event);
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)

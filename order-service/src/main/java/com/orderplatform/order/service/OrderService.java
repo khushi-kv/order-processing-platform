@@ -7,6 +7,7 @@ import com.orderplatform.order.dto.PlaceOrderRequest;
 import com.orderplatform.order.entity.Order;
 import com.orderplatform.order.entity.OrderStatus;
 import com.orderplatform.order.event.OrderCancelledEvent;
+import com.orderplatform.order.event.OrderConfirmedEvent;
 import com.orderplatform.order.event.OrderCreatedEvent;
 import com.orderplatform.order.exception.IdempotencyConflictException;
 import com.orderplatform.order.exception.ResourceNotFoundException;
@@ -132,7 +133,7 @@ public class OrderService {
         }
     }
 
-    /** Product couldn't hold the stock: cancel with its reason. Nothing is held, so nothing to give back. */
+    /** Product couldn't hold the stock: cancel with its reason. Nothing is held; the event tells the customer. */
     @Transactional
     public void recordStockFailed(Long orderId, String reason) {
         Order order = orderRepository.findById(orderId).orElse(null);
@@ -142,6 +143,7 @@ public class OrderService {
             log.info("stock-failed for order {} ignored: it is already {}", orderId, order.getStatus());
         } else {
             order.cancel(cancelReason(reason, "Stock could not be reserved"));
+            events.publishEvent(OrderCancelledEvent.from(order));
             log.info("Order {} is CANCELLED: {}", orderId, order.getCancelReason());
         }
     }
@@ -164,6 +166,7 @@ public class OrderService {
             log.info("payment-success for order {} ignored: it is already CONFIRMED", orderId);
         } else {
             order.confirm();
+            events.publishEvent(OrderConfirmedEvent.from(order));
             log.info("Order {} is CONFIRMED", orderId);
         }
     }
